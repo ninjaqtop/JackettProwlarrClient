@@ -443,12 +443,12 @@ class AiSchemaAnalyzer(
 
         private const val DEEP_SYSTEM_PROMPT =
             "You are the deep site-analysis engine of AggregatorX. You receive the full rendered HTML of a page and the " +
-                + "currently saved scraping schema. Verify and improve the schema: return ONE compact valid JSON object, "
-                + "no markdown, no code fences. Every CSS selector must be valid for Jsoup and must actually match "
-                + "elements in the provided HTML. Prefer stable structural selectors. strategy.type must be exactly one "
-                + "of: HTML_PARSING, DYNAMIC_CONTENT, API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type "
-                + "must be exactly one of: query, path, cursor, load_more, infinite, none. Be maximally accurate: a "
-                + "wrong selector breaks scraping, so when unsure leave a field empty rather than guessing."
+                "currently saved scraping schema. Verify and improve the schema: return ONE compact valid JSON object, " +
+                "no markdown, no code fences. Every CSS selector must be valid for Jsoup and must actually match " +
+                "elements in the provided HTML. Prefer stable structural selectors. strategy.type must be exactly one " +
+                "of: HTML_PARSING, DYNAMIC_CONTENT, API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type " +
+                "must be exactly one of: query, path, cursor, load_more, infinite, none. Be maximally accurate: a " +
+"wrong selector breaks scraping, so when unsure leave a field empty rather than guessing."
 
         private val SCHEMA_EXAMPLE = """
             {
