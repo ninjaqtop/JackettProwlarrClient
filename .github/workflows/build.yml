@@ -12,6 +12,8 @@ jobs:
     name: Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
@@ -97,6 +99,16 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Commit build log to ci-logs branch (for anonymous diagnosis)
+        if: failure()
+        run: |
+          git config user.name "ci-log-bot"
+          git config user.email "actions@github.com"
+          git checkout --orphan ci-logs
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          git add -f build_output.log
+          git commit -m "Build log for run ${{ github.run_number }}" || true
+          git push -f origin ci-logs
       - name: Build summary
         run: |
           SIZE=$(du -sh artifacts/*.apk | cut -f1)
