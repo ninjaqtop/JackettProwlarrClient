@@ -51,9 +51,9 @@ class OpenRouterClient(private val keys: SecureKeyStore) {
             return@withContext Result.failure(IllegalStateException("No OpenRouter API key configured"))
         }
         val model = keys.getModelName()
-        val attempts = listOfNotNull(
-            "primary" to primary.takeIf { it.isNotBlank() },
-            "fallback" to fallback.takeIf { it.isNotBlank() }
+        val attempts: List<Pair<String, String>> = listOfNotNull(
+            primary.takeIf { it.isNotBlank() }?.let { "primary" to it },
+            fallback.takeIf { it.isNotBlank() }?.let { "fallback" to it }
         )
         var lastError: Throwable? = null
         for ((slot, key) in attempts) {

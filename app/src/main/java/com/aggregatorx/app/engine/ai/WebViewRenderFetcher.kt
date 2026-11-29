@@ -97,7 +97,7 @@ object WebViewRenderFetcher {
                                     request: WebResourceRequest
                                 ): Boolean {
                                     // Stay on the analyzed host; block pop-up redirects.
-                                    val target = request.uri.host ?: return true
+                                    val target = request.url.host ?: return true
                                     return target != android.net.Uri.parse(url).host
                                 }
 
