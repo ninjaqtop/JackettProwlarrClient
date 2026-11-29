@@ -3,6 +3,7 @@ package com.aggregatorx.app.data.repository
 import com.aggregatorx.app.data.database.*
 import com.aggregatorx.app.data.model.*
 import com.aggregatorx.app.engine.ai.AiSchemaAnalyzer
+import com.aggregatorx.app.engine.ai.DeepSchemaReport
 import com.aggregatorx.app.engine.analyzer.SiteAnalyzerEngine
 import com.aggregatorx.app.engine.nlp.NaturalLanguageQueryProcessor
 import com.aggregatorx.app.engine.ranking.RankingEngine
@@ -143,6 +144,25 @@ class AggregatorRepository @Inject constructor(
         val provider = addProvider(url)
         val analysis = analyzeProvider(provider.id)
         return Pair(provider, analysis)
+    }
+
+    /**
+     * Deep AI re-analysis ("AI Schema"): renders the page, asks OpenRouter to
+     * verify/improve the saved schema, and replaces it only when the new one
+     * scores better. Returns the comparison report for the UI.
+     */
+    suspend fun deepReanalyzeProvider(providerId: String): DeepSchemaReport {
+        val provider = providerDao.getProviderById(providerId)
+            ?: throw IllegalArgumentException("Provider not found")
+        val analysis = siteAnalysisDao.getLatestAnalysis(providerId)
+            ?: analyzeProvider(providerId)
+        val report = aiSchemaAnalyzer.deepAnalyze(provider, analysis)
+        if (report.improved) {
+            siteAnalysisDao.insertAnalysis(report.analysis)
+            runCatching { generateScrapingConfig(provider, report.analysis) }
+            providerDao.updateLastAnalyzed(providerId, System.currentTimeMillis())
+        }
+        return report
     }
     
     suspend fun refreshAllProviders(): List<Pair<Provider, Result<SiteAnalysis>>> {

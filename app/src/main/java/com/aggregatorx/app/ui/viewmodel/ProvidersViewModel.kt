@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.aggregatorx.app.data.model.*
 import com.aggregatorx.app.data.repository.AggregatorRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
 @HiltViewModel
@@ -22,6 +24,9 @@ class ProvidersViewModel @Inject constructor(
     
     private val _analyzingProviders = MutableStateFlow<Set<String>>(emptySet())
     val analyzingProviders: StateFlow<Set<String>> = _analyzingProviders.asStateFlow()
+
+    private val _deepAnalyzingProviders = MutableStateFlow<Set<String>>(emptySet())
+    val deepAnalyzingProviders: StateFlow<Set<String>> = _deepAnalyzingProviders.asStateFlow()
     
     fun toggleProvider(providerId: String, enabled: Boolean) {
         viewModelScope.launch {
@@ -51,6 +56,32 @@ class ProvidersViewModel @Inject constructor(
         }
     }
     
+    /**
+     * Deep AI schema pass: rendered HTML → OpenRouter → verify against the
+     * saved schema → replace only when the AI schema scores better.
+     */
+    fun deepAnalyzeProvider(providerId: String) {
+        viewModelScope.launch {
+            _deepAnalyzingProviders.update { it + providerId }
+            try {
+                val report = withTimeout(180_000L) {
+                    repository.deepReanalyzeProvider(providerId)
+                }
+                val message = if (report.improved)
+                    "AI schema upgraded (score \${report.previousScore.toInt()} → \${report.newScore.toInt()})"
+                else
+                    "Saved schema kept as best (AI score \${report.newScore.toInt()} vs \${report.previousScore.toInt()})"
+                _uiState.update { it.copy(lastAnalysis = report.analysis, message = message) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(error = e.message ?: "AI deep analysis failed") }
+            } finally {
+                _deepAnalyzingProviders.update { it - providerId }
+            }
+        }
+    }
+
     fun deleteProvider(providerId: String) {
         viewModelScope.launch {
             try {

@@ -32,6 +32,7 @@ fun ProvidersScreen(
 ) {
     val providers by viewModel.providers.collectAsState()
     val analyzingProviders by viewModel.analyzingProviders.collectAsState()
+    val deepAnalyzingProviders by viewModel.deepAnalyzingProviders.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     
     Box(
@@ -126,6 +127,10 @@ fun ProvidersScreen(
                                     viewModel.deleteProvider(provider.id)
                                 },
                                 isAnalyzing = analyzingProviders.contains(provider.id),
+                                onDeepAnalyze = {
+                                    viewModel.deepAnalyzeProvider(provider.id)
+                                },
+                                isDeepAnalyzing = deepAnalyzingProviders.contains(provider.id),
                                 modifier = Modifier.animateItem()
                             )
                         }
@@ -157,6 +162,10 @@ fun ProvidersScreen(
                                     viewModel.deleteProvider(provider.id)
                                 },
                                 isAnalyzing = analyzingProviders.contains(provider.id),
+                                onDeepAnalyze = {
+                                    viewModel.deepAnalyzeProvider(provider.id)
+                                },
+                                isDeepAnalyzing = deepAnalyzingProviders.contains(provider.id),
                                 modifier = Modifier
                                     .animateItem()
                                     .alpha(0.6f)

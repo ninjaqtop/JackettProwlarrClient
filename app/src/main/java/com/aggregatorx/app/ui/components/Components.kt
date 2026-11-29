@@ -220,6 +220,8 @@ fun ProviderCard(
     onToggle: (Boolean) -> Unit,
     onReanalyze: () -> Unit,
     onDelete: () -> Unit,
+    onDeepAnalyze: () -> Unit = {},
+    isDeepAnalyzing: Boolean = false,
     modifier: Modifier = Modifier,
     isAnalyzing: Boolean = false
 ) {
@@ -378,6 +380,36 @@ fun ProviderCard(
                     }
                 }
                 
+                OutlinedButton(
+                    onClick = onDeepAnalyze,
+                    enabled = !isAnalyzing && !isDeepAnalyzing,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberPurple),
+                    border = ButtonDefaults.outlinedButtonBorder(enabled = !isAnalyzing && !isDeepAnalyzing).copy(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(CyberPurple.copy(alpha = 0.5f), CyberCyan.copy(alpha = 0.35f))
+                        )
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isDeepAnalyzing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = CyberPurple,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("AI...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "AI deep schema",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("AI Schema")
+                    }
+                }
+
                 OutlinedButton(
                     onClick = onDelete,
                     border = ButtonDefaults.outlinedButtonBorder(enabled = true)

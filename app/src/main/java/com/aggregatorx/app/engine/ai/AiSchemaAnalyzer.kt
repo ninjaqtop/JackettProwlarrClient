@@ -124,6 +124,17 @@ data class AiSchemaAnalysis(
 )
 
 /**
+ * Result of a deep AI schema pass: whether the freshly produced OpenRouter
+ * schema scored better than the saved one, and by how much.
+ */
+data class DeepSchemaReport(
+    val improved: Boolean,
+    val previousScore: Float,
+    val newScore: Float,
+    val analysis: SiteAnalysis
+)
+
+/**
  * AI-powered schema discovery via OpenRouter.
  *
  * Sends the FULL page HTML to the configured OpenRouter model and maps the
@@ -251,6 +262,130 @@ class AiSchemaAnalyzer(
         )
     }
 
+    // ════════════════════════════════════════════════════════════════════
+    //  Deep analysis ("AI Schema" button): render → OpenRouter → verify →
+    //  replace the saved schema ONLY when the new one scores better.
+    // ════════════════════════════════════════════════════════════════════
+
+    suspend fun deepAnalyze(provider: Provider, analysis: SiteAnalysis): DeepSchemaReport = withContext(Dispatchers.IO) {
+        val previousScore = schemaQualityScore(analysis)
+        if (!secureKeyStore.isConfigured()) {
+            return@withContext DeepSchemaReport(false, previousScore, previousScore, analysis)
+        }
+        val rendered = runCatching { WebViewRenderFetcher.render(appContext, analysis.url) }.getOrNull()
+        val html = rendered?.html?.takeIf { it.length > 500 }
+            ?: analysis.rawHtml?.takeIf { it.isNotBlank() }
+            ?: fetchHtml(analysis.url)
+        if (html.isNullOrBlank()) {
+            return@withContext DeepSchemaReport(false, previousScore, previousScore, analysis)
+        }
+        val ai = deepAnalyzeHtml(analysis.url, html, provider.name, analysis.aiSchemaJson)
+            ?: return@withContext DeepSchemaReport(false, previousScore, previousScore, analysis)
+        val aiMerged = rendered?.let { r ->
+            ai.copy(
+                cookies = mergeAiCookies(ai.cookies, r.cookies),
+                strategy = ai.strategy.copy(cookies = ai.strategy.cookies + r.cookies)
+            )
+        } ?: ai
+        val newScore = schemaQualityScore(aiMerged)
+        if (newScore <= previousScore) {
+            // The saved schema is still the best available: keep it untouched.
+            return@withContext DeepSchemaReport(false, previousScore, newScore, analysis)
+        }
+        val updated = applyTo(analysis, aiMerged)
+        runCatching {
+            ProviderMemoryStore.updateProviderSchema(provider.id, updated.aiSchemaJson, aiMerged.confidence)
+            if (aiMerged.pagination.type.isNotBlank() && aiMerged.pagination.selector.isNotBlank()) {
+                ProviderMemoryStore.savePaginationSchema(provider.id, aiMerged.pagination.type, aiMerged.pagination.selector)
+            }
+        }
+        DeepSchemaReport(true, previousScore, newScore, updated)
+    }
+
+    /**
+     * Deep analysis pass: sends the rendered HTML AND the currently saved
+     * schema to OpenRouter, instructing the model to verify every selector
+     * against the HTML, fix broken ones and fill missing ones.
+     */
+    suspend fun deepAnalyzeHtml(url: String, html: String, providerName: String?, currentSchemaJson: String): AiSchemaAnalysis? {
+        if (!secureKeyStore.isConfigured()) return null
+        val user = buildString {
+            appendLine("DEEP PROVIDER SCHEMA ANALYSIS. Your job: produce the most accurate, complete and functional scraping schema possible for this site.")
+            appendLine("Page URL: $url")
+            if (!providerName.isNullOrBlank()) appendLine("Provider name: $providerName")
+            appendLine()
+            if (currentSchemaJson.isNotBlank() && currentSchemaJson != "{}") {
+                appendLine("CURRENTLY SAVED SCHEMA — verify every selector in it against the rendered HTML; keep the correct ones, fix broken ones, fill missing ones:")
+                appendLine(currentSchemaJson.take(8000))
+                appendLine()
+            }
+            appendLine("Return exactly ONE JSON object matching this schema (all keys required):")
+            appendLine(SCHEMA_EXAMPLE)
+            appendLine()
+            appendLine("VERIFICATION RULES:")
+            appendLine("- Every selector you output MUST match real elements in the HTML below; mentally query the DOM before answering.")
+            appendLine("- results.item_selector must match the repeated result/item elements, not a page-level container.")
+            appendLine("- search.url_template must be an absolute URL containing the literal token {query}.")
+            appendLine("- pagination must describe how to reach page 2, 3, ... (query param, path segment, cursor token, or a load-more button selector).")
+            appendLine("- Include every cookie the page sets, plus strategy.headers and strategy.user_agent when the site needs them.")
+            appendLine("- confidence must reflect how certain you are that all selectors are correct (0.0-1.0).")
+            appendLine()
+            appendLine("FULL RENDERED PAGE HTML:")
+            appendLine(truncateHtml(html))
+        }
+        val raw = runCatching {
+            openRouterClient.completeJson(systemPrompt = DEEP_SYSTEM_PROMPT, userPrompt = user, maxTokens = 8192).getOrThrow()
+        }.getOrElse { return null }
+        return runCatching { json.decodeFromString<AiSchemaAnalysis>(raw) }.getOrNull()
+    }
+
+    /** Deterministic 0-100 quality score of a saved analysis/schema. */
+    fun schemaQualityScore(analysis: SiteAnalysis): Float {
+        val ai = parseSchema(analysis.aiSchemaJson)
+        var score = 0f
+        if (!analysis.resultItemSelector.isNullOrBlank()) score += 20f
+        if (!analysis.titleSelector.isNullOrBlank()) score += 10f
+        if (!analysis.searchFormSelector.isNullOrBlank()) score += 8f
+        if (!analysis.searchInputSelector.isNullOrBlank()) score += 5f
+        if (!analysis.resultContainerSelector.isNullOrBlank()) score += 5f
+        if (!analysis.paginationSelector.isNullOrBlank()) score += 12f
+        if (!analysis.thumbnailSelector.isNullOrBlank()) score += 5f
+        if (!analysis.descriptionSelector.isNullOrBlank()) score += 4f
+        if (!analysis.dateSelector.isNullOrBlank()) score += 2f
+        if (!analysis.ratingSelector.isNullOrBlank()) score += 2f
+        if (aiSearchUrlTemplate(analysis) != null) score += 10f
+        if (ai != null) {
+            if (ai.cookies.isNotEmpty()) score += 4f
+            if (ai.metadata.ogTitle.isNotBlank() || ai.metadata.description.isNotBlank()) score += 3f
+            if (ai.pagination.type.isNotBlank() && !ai.pagination.type.equals("none", ignoreCase = true)) score += 3f
+        }
+        return score.coerceIn(0f, 100f)
+    }
+
+    /** Deterministic 0-100 quality score of a freshly returned AI schema. */
+    fun schemaQualityScore(ai: AiSchemaAnalysis): Float {
+        var score = 0f
+        if (ai.results.itemSelector.isNotBlank()) score += 20f
+        if (ai.results.fields.title.isNotBlank()) score += 10f
+        if (ai.search.formSelector.isNotBlank()) score += 8f
+        if (ai.search.inputSelector.isNotBlank()) score += 5f
+        if (ai.results.containerSelector.isNotBlank()) score += 5f
+        if (ai.pagination.selector.isNotBlank()) score += 12f
+        if (ai.results.fields.thumbnail.isNotBlank()) score += 5f
+        if (ai.results.fields.description.isNotBlank()) score += 4f
+        if (ai.results.fields.date.isNotBlank()) score += 2f
+        if (ai.results.fields.rating.isNotBlank()) score += 2f
+        if (ai.results.fields.size.isNotBlank()) score += 2f
+        if (ai.results.fields.seeders.isNotBlank()) score += 2f
+        if (ai.search.urlTemplate.contains("{query}")) score += 10f
+        if (ai.cookies.isNotEmpty()) score += 4f
+        if (ai.strategy.cookies.isNotEmpty()) score += 2f
+        if (ai.metadata.ogTitle.isNotBlank() || ai.metadata.description.isNotBlank()) score += 3f
+        if (ai.strategy.type.isNotBlank() && ScrapingStrategy.entries.any { it.name.equals(ai.strategy.type.trim(), ignoreCase = true) }) score += 3f
+        score += ai.confidence.coerceIn(0f, 1f)
+        return score.coerceIn(0f, 100f)
+    }
+
     // ── internals ──────────────────────────────────────────────────────
 
     /** Overlay real WebView session cookies onto the AI-reported cookie list. */
@@ -305,6 +440,15 @@ class AiSchemaAnalyzer(
             "and leave the search selectors empty. strategy.type must be exactly one of: HTML_PARSING, DYNAMIC_CONTENT, " +
             "API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type must be exactly one of: query, path, cursor, " +
             "load_more, infinite, none."
+
+        private const val DEEP_SYSTEM_PROMPT =
+            "You are the deep site-analysis engine of AggregatorX. You receive the full rendered HTML of a page and the "
+                + "currently saved scraping schema. Verify and improve the schema: return ONE compact valid JSON object, "
+                + "no markdown, no code fences. Every CSS selector must be valid for Jsoup and must actually match "
+                + "elements in the provided HTML. Prefer stable structural selectors. strategy.type must be exactly one "
+                + "of: HTML_PARSING, DYNAMIC_CONTENT, API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type "
+                + "must be exactly one of: query, path, cursor, load_more, infinite, none. Be maximally accurate: a "
+                + "wrong selector breaks scraping, so when unsure leave a field empty rather than guessing."
 
         private val SCHEMA_EXAMPLE = """
             {
