@@ -68,9 +68,9 @@ class ProvidersViewModel @Inject constructor(
                     repository.deepReanalyzeProvider(providerId)
                 }
                 val message = if (report.improved)
-                    "AI schema upgraded (score \${report.previousScore.toInt()} → \${report.newScore.toInt()})"
+                    "AI schema upgraded (score ${report.previousScore.toInt()} → ${report.newScore.toInt()})"
                 else
-                    "Saved schema kept as best (AI score \${report.newScore.toInt()} vs \${report.previousScore.toInt()})"
+                    "Saved schema kept as best (AI score ${report.newScore.toInt()} vs ${report.previousScore.toInt()})"
                 _uiState.update { it.copy(lastAnalysis = report.analysis, message = message) }
             } catch (e: CancellationException) {
                 throw e

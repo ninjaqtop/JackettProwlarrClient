@@ -229,7 +229,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                         if (uiState.aiConfigured) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Active model: \${uiState.aiModelName}",
+                                text = "Active model: ${uiState.aiModelName}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AccentGreen
                             )
