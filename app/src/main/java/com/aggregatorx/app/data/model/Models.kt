@@ -112,7 +112,11 @@ data class SiteAnalysis(
     // Raw data
     val rawHtml: String? = null,
     val headers: String = "{}", // JSON object
-    val cookies: String = "[]" // JSON array
+    val cookies: String = "[]" // JSON array,
+
+    // AI schema: complete structured result from the OpenRouter analyzer
+    // (site info, cookies, metadata, pagination, selectors, strategy).
+    val aiSchemaJson: String = "{}"
 )
 
 @Serializable

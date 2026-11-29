@@ -2,6 +2,7 @@ package com.aggregatorx.app.data.repository
 
 import com.aggregatorx.app.data.database.*
 import com.aggregatorx.app.data.model.*
+import com.aggregatorx.app.engine.ai.AiSchemaAnalyzer
 import com.aggregatorx.app.engine.analyzer.SiteAnalyzerEngine
 import com.aggregatorx.app.engine.nlp.NaturalLanguageQueryProcessor
 import com.aggregatorx.app.engine.ranking.RankingEngine
@@ -28,10 +29,12 @@ class AggregatorRepository @Inject constructor(
     private val siteAnalyzerEngine: SiteAnalyzerEngine,
     private val scrapingEngine: ScrapingEngine,
     private val rankingEngine: RankingEngine,
-    private val nlpProcessor: NaturalLanguageQueryProcessor
+    private val nlpProcessor: NaturalLanguageQueryProcessor,
+    private val aiSchemaAnalyzer: AiSchemaAnalyzer
 ) {
     private companion object {
         const val PROVIDER_ANALYSIS_TIMEOUT_MS = 60_000L
+        const val AI_ENRICHMENT_TIMEOUT_MS = 120_000L
     }
 
     fun clearSearchCache() {
@@ -113,16 +116,27 @@ class AggregatorRepository @Inject constructor(
                 cookies = "[]"
             )
         }
-        siteAnalysisDao.insertAnalysis(analysis)
+        // Enrich with AI schema analysis (OpenRouter) when a key is configured.
+        // Best-effort: any failure keeps the deterministic analysis untouched.
+        val enriched = runCatching {
+            withTimeout(AI_ENRICHMENT_TIMEOUT_MS) {
+                aiSchemaAnalyzer.enrich(provider, analysis)
+            }
+        }.getOrElse {
+            if (it is CancellationException && it !is TimeoutCancellationException) throw it
+            analysis
+        }
+
+        siteAnalysisDao.insertAnalysis(enriched)
         
         // Generate scraping config from analysis. If selector generation fails,
         // the provider still remains saved and searchable through generic fallback.
-        runCatching { generateScrapingConfig(provider, analysis) }
+        runCatching { generateScrapingConfig(provider, enriched) }
         
         // Update provider last analyzed timestamp
         providerDao.updateLastAnalyzed(providerId, System.currentTimeMillis())
         
-        return analysis
+        return enriched
     }
     
     suspend fun analyzeNewUrl(url: String): Pair<Provider, SiteAnalysis> {
@@ -201,17 +215,23 @@ class AggregatorRepository @Inject constructor(
     
     // Helper methods
     private suspend fun generateScrapingConfig(provider: Provider, analysis: SiteAnalysis) {
-        val searchUrlTemplate = buildSearchUrlTemplate(provider.baseUrl, analysis)
-        val config = ScrapingConfig(
-            providerId = provider.id,
-            searchUrlTemplate = searchUrlTemplate,
-            resultSelector = analysis.resultItemSelector ?: ".item, .result, article",
-            titleSelector = analysis.titleSelector ?: "h2, .title, a",
-            urlSelector = "a[href]",
-            descriptionSelector = analysis.descriptionSelector,
-            thumbnailSelector = analysis.thumbnailSelector,
-            dateSelector = analysis.dateSelector,
-            ratingSelector = analysis.ratingSelector
+        // Prefer the AI-derived search URL template when available; fall back to
+        // the deterministic form-based template builder.
+        val searchUrlTemplate = aiSchemaAnalyzer.aiSearchUrlTemplate(analysis)
+            ?: buildSearchUrlTemplate(provider.baseUrl, analysis)
+        val config = aiSchemaAnalyzer.applyToConfig(
+            ScrapingConfig(
+                providerId = provider.id,
+                searchUrlTemplate = searchUrlTemplate,
+                resultSelector = analysis.resultItemSelector ?: ".item, .result, article",
+                titleSelector = analysis.titleSelector ?: "h2, .title, a",
+                urlSelector = "a[href]",
+                descriptionSelector = analysis.descriptionSelector,
+                thumbnailSelector = analysis.thumbnailSelector,
+                dateSelector = analysis.dateSelector,
+                ratingSelector = analysis.ratingSelector
+            ),
+            analysis
         )
         scrapingConfigDao.deleteConfigForProvider(provider.id)
         scrapingConfigDao.insertConfig(config)

@@ -23,6 +23,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -149,6 +153,86 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Analyze & Add Provider", fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                }
+            }
+            
+            // AI Site Analysis (OpenRouter) Configuration
+            item {
+                var aiPrimaryKey by remember { mutableStateOf("") }
+                var aiFallbackKey by remember { mutableStateOf("") }
+                var aiModel by remember(uiState.aiModelName) { mutableStateOf(uiState.aiModelName.ifBlank { "openai/gpt-4o-mini" }) }
+                SettingsCard(
+                    title = "AI Site Analysis",
+                    subtitle = if (uiState.aiConfigured)
+                        "OpenRouter keys configured, encrypted on this device"
+                    else
+                        "Add your OpenRouter API keys to enable AI-powered site analysis",
+                    icon = Icons.Default.Psychology
+                ) {
+                    Column {
+                        AiKeyField(
+                            value = aiPrimaryKey,
+                            onValueChange = { aiPrimaryKey = it },
+                            label = "Primary API key (sk-or-v1-...)"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AiKeyField(
+                            value = aiFallbackKey,
+                            onValueChange = { aiFallbackKey = it },
+                            label = "Fallback API key (optional)"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AiKeyField(
+                            value = aiModel,
+                            onValueChange = { aiModel = it },
+                            label = "Model (e.g. openai/gpt-4o-mini)",
+                            password = false
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    viewModel.saveAiKeys(aiPrimaryKey, aiFallbackKey, aiModel)
+                                    aiPrimaryKey = ""
+                                    aiFallbackKey = ""
+                                },
+                                enabled = aiPrimaryKey.isNotBlank() || aiFallbackKey.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyberCyan,
+                                    contentColor = DarkBackground,
+                                    disabledContainerColor = CyberCyan.copy(alpha = 0.3f)
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Save,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save Keys", fontWeight = FontWeight.Bold)
+                            }
+                            if (uiState.aiConfigured) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = viewModel::clearAiKeys,
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentRed)
+                                ) {
+                                    Text("Clear Keys")
+                                }
+                            }
+                        }
+                        if (uiState.aiConfigured) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Active model: \${uiState.aiModelName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AccentGreen
+                            )
                         }
                     }
                 }
@@ -754,6 +838,33 @@ fun AnalysisDetailRow(label: String, value: String) {
             fontWeight = FontWeight.Medium
         )
     }
+}
+
+@Composable
+private fun AiKeyField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    password: Boolean = true
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else KeyboardType.Text),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+            focusedBorderColor = CyberCyan,
+            unfocusedBorderColor = TextTertiary.copy(alpha = 0.4f),
+            cursorColor = CyberCyan,
+            focusedLabelColor = CyberCyan,
+            unfocusedLabelColor = TextTertiary
+        )
+    )
 }
 
 private fun formatBytes(bytes: Long): String {

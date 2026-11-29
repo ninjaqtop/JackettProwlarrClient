@@ -3,7 +3,10 @@ package com.aggregatorx.app.di
 import android.content.Context
 import com.aggregatorx.app.engine.UnifiedContentEngine
 import com.aggregatorx.app.engine.ai.AICodeInjectionEngine
+import com.aggregatorx.app.data.security.SecureKeyStore
 import com.aggregatorx.app.engine.ai.AIDecisionEngine
+import com.aggregatorx.app.engine.ai.AiSchemaAnalyzer
+import com.aggregatorx.app.engine.ai.OpenRouterClient
 import com.aggregatorx.app.engine.analyzer.SmartContentClassifier
 import com.aggregatorx.app.engine.analyzer.SiteAnalyzerEngine
 import com.aggregatorx.app.engine.analyzer.UniversalFormatParser
@@ -147,5 +150,27 @@ object EngineModule {
             universalFormatParser,
             siteAnalyzerEngine
         )
+    }
+
+    @Provides
+    @Singleton
+    fun provideSecureKeyStore(@ApplicationContext context: Context): SecureKeyStore {
+        return SecureKeyStore(context)
+    }
+
+    @Provides
+    @Singleton
+    fun provideOpenRouterClient(secureKeyStore: SecureKeyStore): OpenRouterClient {
+        return OpenRouterClient(secureKeyStore)
+    }
+
+    @Provides
+    @Singleton
+    fun provideAiSchemaAnalyzer(
+        httpClient: OkHttpClient,
+        secureKeyStore: SecureKeyStore,
+        openRouterClient: OpenRouterClient
+    ): AiSchemaAnalyzer {
+        return AiSchemaAnalyzer(httpClient, secureKeyStore, openRouterClient)
     }
 }

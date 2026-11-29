@@ -14,5 +14,7 @@ data class SettingsUiState(
     val message: String? = null,
     val error: String? = null,
     val showAnalysisDetails: Boolean = false,
-    val downloadSettings: DownloadSettings = DownloadSettings()
+    val downloadSettings: DownloadSettings = DownloadSettings(),
+    val aiConfigured: Boolean = false,
+    val aiModelName: String = ""
 )

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aggregatorx.app.data.model.*
 import com.aggregatorx.app.data.repository.AggregatorRepository
+import com.aggregatorx.app.data.security.SecureKeyStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -14,7 +15,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val repository: AggregatorRepository
+    private val repository: AggregatorRepository,
+    private val secureKeyStore: SecureKeyStore
 ) : ViewModel() {
     private companion object {
         const val ANALYZE_TIMEOUT_MS = 75_000L
@@ -27,6 +29,12 @@ class SettingsViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    init {
+        _uiState.update {
+            it.copy(aiConfigured = secureKeyStore.isConfigured(), aiModelName = secureKeyStore.getModelName())
+        }
+    }
     
     val providers: StateFlow<List<Provider>> = repository.getAllProviders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -131,6 +139,31 @@ class SettingsViewModel @Inject constructor(
         }
     }
     
+    // ── AI (OpenRouter) configuration ──────────────────────────────
+
+    fun saveAiKeys(primary: String, fallback: String, model: String) {
+        if (primary.isNotBlank()) secureKeyStore.setPrimaryApiKey(primary)
+        if (fallback.isNotBlank()) secureKeyStore.setFallbackApiKey(fallback)
+        if (model.isNotBlank()) secureKeyStore.setModelName(model)
+        _uiState.update {
+            it.copy(
+                aiConfigured = secureKeyStore.isConfigured(),
+                aiModelName = secureKeyStore.getModelName(),
+                message = "AI keys saved (encrypted on device)"
+            )
+        }
+    }
+
+    fun clearAiKeys() {
+        secureKeyStore.clearAll()
+        _uiState.update {
+            it.copy(
+                aiConfigured = false,
+                message = "AI keys removed from this device"
+            )
+        }
+    }
+
     fun clearMessage() {
         _uiState.update { it.copy(message = null) }
     }
