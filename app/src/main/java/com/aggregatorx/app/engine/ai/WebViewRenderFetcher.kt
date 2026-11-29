@@ -52,7 +52,7 @@ object WebViewRenderFetcher {
         val appContext = context.applicationContext
         runCatching {
             withTimeoutOrNull(timeoutMs) {
-                suspendCancellableCoroutine { cont ->
+                suspendCancellableCoroutine<RenderedPage?> { cont ->
                     var webView: WebView? = null
                     val finished = AtomicBoolean(false)
 
