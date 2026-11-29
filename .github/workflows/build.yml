@@ -48,11 +48,39 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process assembleDebug --warning-mode all
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --max-workers=1 -Dkotlin.compiler.execution.strategy=in-process assembleDebug --warning-mode all --stacktrace 2>&1 | tee build_output.log
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dkotlin.incremental=false -Dkotlin.daemon.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m"
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
+      - name: Publish failure diagnostics to step summary
+        if: failure()
+        run: |
+          {
+            echo "## Build failure diagnostics (run ${{ github.run_number }})"
+            echo ""
+            echo "### Matched error lines"
+            echo '```text'
+            { grep -n -E "(^|[^a-zA-Z])(e: |error:|Error:|FAILURE:|What went wrong|Caused by:|FAILED|Execution failed for task)" build_output.log | tail -n 100; } || echo "(no matches)"
+            echo '```'
+            echo ""
+            echo "### Last 150 lines of build output"
+            echo '```text'
+            tail -n 150 build_output.log || echo "(log missing)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build log artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: build_output.log
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Rename and stage APK
         run: |
