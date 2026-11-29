@@ -1,12 +1,18 @@
 package com.aggregatorx.app.engine.ml
 
+import com.aggregatorx.app.engine.ai.AiInferenceEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * AI-backed analysis helper.
+ *
+ * The embedded Llama on-device runtime was removed; every analysis now runs
+ * through the OpenRouter AI service when an API key is configured
+ * (see [AiInferenceEngine]), with deterministic heuristic fallbacks so all
+ * callers keep working unchanged when no key is set or a call fails.
+ */
 object AnalysisHelper {
-    fun init() = Unit
-
     fun analyzeResults(rawData: String, providerId: String): Flow<AnalysisResult> =
         run(AnalysisMode.RESULT_PARSING, rawData, providerId)
     fun fixCategory(resultItem: String, providerId: String): Flow<AnalysisResult> =
@@ -25,10 +31,8 @@ object AnalysisHelper {
         run(AnalysisMode.PAGINATION_ANALYSIS, responseBody, providerId)
 
     private fun run(mode: AnalysisMode, input: String, providerId: String): Flow<AnalysisResult> = flow {
-        val wasReady = LlamaModelManager.isReady.value
-        val json = withTimeoutOrNull(if (wasReady) 60_000L else 2_000L) {
-            LlamaService.analyze(input, mode, providerId)
-        } ?: LlamaRuntime.analyze(input, mode, providerId)
-        emit(AnalysisResult(mode, providerId, json, confidence = if (wasReady) 1f else 0.81f, usedModel = wasReady))
+        val usedModel = AiInferenceEngine.isConfigured
+        val json = AiInferenceEngine.analyze(input, mode, providerId)
+        emit(AnalysisResult(mode, providerId, json, confidence = if (usedModel) 0.92f else 0.75f, usedModel = usedModel))
     }
 }

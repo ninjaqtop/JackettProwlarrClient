@@ -16,8 +16,8 @@ android {
         applicationId = "com.aggregatorx.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         multiDexEnabled = true
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -142,7 +142,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
     implementation("org.jsoup:jsoup:1.18.3")
-    implementation("dev.ffmpegkit-maintained:llama-android:0.1.1")
 
     // --- TESTING ---
     testImplementation("junit:junit:4.13.2")

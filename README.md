@@ -25,6 +25,9 @@ Or download from the [Releases](https://github.com/zimbiss/aggrevation-x/release
 - **Multi-pass removal** - Multiple attempts to ensure all overlays removed
 
 ### Advanced Site Analyzer
+- **AI schema discovery (OpenRouter)** — sends the full page HTML and returns cookies, metadata,
+  pagination, selectors and scraping strategy; both OpenRouter keys are stored AES/GCM-encrypted
+  in the Android Keystore (Settings → AI Site Analysis)
 - **Security Analysis**: SSL/TLS, CSP, HSTS, X-Frame-Options, Cookie flags
 - **DOM Structure Analysis**: Element count, depth, forms, links, scripts
 - **Pattern Detection**: Search forms, result lists, pagination, video players
