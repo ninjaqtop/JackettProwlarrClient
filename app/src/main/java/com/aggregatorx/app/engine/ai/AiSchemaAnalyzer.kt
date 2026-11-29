@@ -442,7 +442,7 @@ class AiSchemaAnalyzer(
             "load_more, infinite, none."
 
         private const val DEEP_SYSTEM_PROMPT =
-            "You are the deep site-analysis engine of AggregatorX. You receive the full rendered HTML of a page and the "
+            "You are the deep site-analysis engine of AggregatorX. You receive the full rendered HTML of a page and the " +
                 + "currently saved scraping schema. Verify and improve the schema: return ONE compact valid JSON object, "
                 + "no markdown, no code fences. Every CSS selector must be valid for Jsoup and must actually match "
                 + "elements in the provided HTML. Prefer stable structural selectors. strategy.type must be exactly one "
