@@ -1,5 +1,6 @@
 package com.aggregatorx.app.engine.ai
 
+import android.content.Context
 import com.aggregatorx.app.data.memory.ProviderMemoryStore
 import com.aggregatorx.app.data.model.Provider
 import com.aggregatorx.app.data.model.ScrapingConfig
@@ -7,6 +8,7 @@ import com.aggregatorx.app.data.model.ScrapingStrategy
 import com.aggregatorx.app.data.model.SiteAnalysis
 import com.aggregatorx.app.data.security.SecureKeyStore
 import com.aggregatorx.app.engine.util.EngineUtils
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -130,6 +132,7 @@ data class AiSchemaAnalysis(
  * add-by-URL and Re-analyze; fully optional and best-effort.
  */
 class AiSchemaAnalyzer(
+    @ApplicationContext private val appContext: Context,
     private val httpClient: OkHttpClient,
     private val secureKeyStore: SecureKeyStore,
     private val openRouterClient: OpenRouterClient
@@ -151,10 +154,26 @@ class AiSchemaAnalyzer(
      */
     suspend fun enrich(provider: Provider, analysis: SiteAnalysis): SiteAnalysis = withContext(Dispatchers.IO) {
         if (!secureKeyStore.isConfigured()) return@withContext analysis
-        val html = analysis.rawHtml?.takeIf { it.isNotBlank() } ?: fetchHtml(analysis.url)
+        // 1) Render the page in an Android WebView first: this executes the site
+        //    JavaScript and captures the session cookies the page actually sets,
+        //    the same result a Puppeteer run would produce on desktop.
+        val rendered = runCatching {
+            WebViewRenderFetcher.render(appContext, analysis.url)
+        }.getOrNull()
+        // 2) Fall back to the deterministic analyzer HTML, then to a plain fetch.
+        val html = rendered?.html?.takeIf { it.length > 500 }
+            ?: analysis.rawHtml?.takeIf { it.isNotBlank() }
+            ?: fetchHtml(analysis.url)
         if (html.isNullOrBlank()) return@withContext analysis
         val ai = analyzeSiteHtml(analysis.url, html, provider.name) ?: return@withContext analysis
-        val enriched = applyTo(analysis, ai)
+        // 3) Merge the real WebView session cookies into the schema.
+        val aiMerged = rendered?.let { r ->
+            ai.copy(
+                cookies = mergeAiCookies(ai.cookies, r.cookies),
+                strategy = ai.strategy.copy(cookies = ai.strategy.cookies + r.cookies)
+            )
+        } ?: ai
+        val enriched = applyTo(analysis, aiMerged)
         // Persist the learned schema so future scraping keeps improving.
         runCatching {
             ProviderMemoryStore.updateProviderSchema(provider.id, enriched.aiSchemaJson, ai.confidence)
@@ -233,6 +252,16 @@ class AiSchemaAnalyzer(
     }
 
     // ── internals ──────────────────────────────────────────────────────
+
+    /** Overlay real WebView session cookies onto the AI-reported cookie list. */
+    private fun mergeAiCookies(existing: List<AiCookie>, sessionCookies: Map<String, String>): List<AiCookie> {
+        if (sessionCookies.isEmpty()) return existing
+        val byName = existing.associateBy { it.name }.toMutableMap()
+        sessionCookies.forEach { (name, value) ->
+            byName[name] = AiCookie(name = name, value = value, secure = true)
+        }
+        return byName.values.toList()
+    }
 
     private fun parseSchema(raw: String): AiSchemaAnalysis? =
         runCatching { json.decodeFromString<AiSchemaAnalysis>(raw) }.getOrNull()

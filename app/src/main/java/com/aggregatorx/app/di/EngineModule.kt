@@ -167,10 +167,11 @@ object EngineModule {
     @Provides
     @Singleton
     fun provideAiSchemaAnalyzer(
+        @ApplicationContext context: Context,
         httpClient: OkHttpClient,
         secureKeyStore: SecureKeyStore,
         openRouterClient: OpenRouterClient
     ): AiSchemaAnalyzer {
-        return AiSchemaAnalyzer(httpClient, secureKeyStore, openRouterClient)
+        return AiSchemaAnalyzer(context, httpClient, secureKeyStore, openRouterClient)
     }
 }
