@@ -79,7 +79,55 @@ class OpenRouterClient(private val keys: SecureKeyStore) {
     ): String {
         val body = buildJsonObject {
             put("model", model)
-            put("temperature", 0.1)
+            put("temperature", 0.0)
+            put("max_tokens", maxTokens)
+            // Ask the router/model for a JSON object when the backend supports it.
+            put("response_format", buildJsonObject { put("type", "json_object") })
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                }
+                addJsonObject {
+                    put("role", "user")
+                    put("content", userPrompt)
+                }
+            }
+        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+
+        val endpoint = keys.getBaseUrl().trimEnd('/') + "/chat/completions"
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Authorization", "Bearer $key")
+            .header("HTTP-Referer", "https://github.com/ninjaqtop/JackettProwlarrClient")
+            .header("X-Title", "AggregatorX Provider Schema Analyzer")
+            .post(body)
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val responseBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                // Some OpenRouter-compatible backends reject response_format; retry once without it.
+                if (response.code in listOf(400, 422) && responseBody.contains("response_format")) {
+                    return callWithoutResponseFormat(key, model, systemPrompt, userPrompt, maxTokens, endpoint)
+                }
+                throw RuntimeException("OpenRouter HTTP ${response.code}: ${responseBody.take(300)}")
+            }
+            return parseContent(responseBody)
+        }
+    }
+
+    private fun callWithoutResponseFormat(
+        key: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int,
+        endpoint: String
+    ): String {
+        val body = buildJsonObject {
+            put("model", model)
+            put("temperature", 0.0)
             put("max_tokens", maxTokens)
             putJsonArray("messages") {
                 addJsonObject {
@@ -94,10 +142,10 @@ class OpenRouterClient(private val keys: SecureKeyStore) {
         }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
         val request = Request.Builder()
-            .url(ENDPOINT)
+            .url(endpoint)
             .header("Authorization", "Bearer $key")
             .header("HTTP-Referer", "https://github.com/ninjaqtop/JackettProwlarrClient")
-            .header("X-Title", "AggregatorX")
+            .header("X-Title", "AggregatorX Provider Schema Analyzer")
             .post(body)
             .build()
 
@@ -134,7 +182,4 @@ class OpenRouterClient(private val keys: SecureKeyStore) {
         return if (start >= 0 && end > start) text.substring(start, end + 1) else ""
     }
 
-    companion object {
-        private const val ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
     }
-}
