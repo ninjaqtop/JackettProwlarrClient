@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Encrypted on-device storage for the two OpenRouter API keys (primary and
- * fallback) plus the selected model.
+ * fallback), selected model, and optional OpenRouter-compatible base URL.
  *
  * Values are sealed with AES/GCM using a 256-bit key that is generated inside
  * the Android Keystore and never leaves it, so no API key is ever persisted
@@ -44,7 +44,23 @@ class SecureKeyStore(context: Context) {
         prefs.edit().putString(KEY_MODEL, trimmed.ifBlank { DEFAULT_MODEL }).apply()
     }
 
-    /** Removes every stored secret (keys and model override). */
+    /**
+     * OpenRouter-compatible API base (no trailing slash required).
+     * Defaults to the official OpenRouter host. Must resolve to
+     * `{base}/chat/completions` for chat completions.
+     */
+    fun getBaseUrl(): String =
+        prefs.getString(KEY_BASE_URL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL
+
+    fun setBaseUrl(value: String) {
+        val trimmed = value.trim().trimEnd('/')
+        prefs.edit().putString(
+            KEY_BASE_URL,
+            if (trimmed.isBlank() || trimmed == DEFAULT_BASE_URL) null else trimmed
+        ).apply()
+    }
+
+    /** Removes every stored secret (keys, model override, base URL). */
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -102,11 +118,15 @@ class SecureKeyStore(context: Context) {
         /** Default OpenRouter model used when the user has not chosen one. */
         const val DEFAULT_MODEL = "openai/gpt-4o-mini"
 
+        /** Official OpenRouter chat API root (without /chat/completions). */
+        const val DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+
         private const val PREFS_NAME = "aggregatorx_secure_keys"
         private const val MASTER_KEY_ALIAS = "aggregatorx_master_aes_key"
         private const val KEY_PRIMARY = "openrouter_key_primary"
         private const val KEY_FALLBACK = "openrouter_key_fallback"
         private const val KEY_MODEL = "openrouter_model"
+        private const val KEY_BASE_URL = "openrouter_base_url"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_SIZE = 12
