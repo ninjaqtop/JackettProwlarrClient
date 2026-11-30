@@ -163,12 +163,15 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                 var aiPrimaryKey by remember { mutableStateOf("") }
                 var aiFallbackKey by remember { mutableStateOf("") }
                 var aiModel by remember(uiState.aiModelName) { mutableStateOf(uiState.aiModelName.ifBlank { "openai/gpt-4o-mini" }) }
+                var aiBaseUrl by remember(uiState.aiBaseUrl) {
+                    mutableStateOf(uiState.aiBaseUrl.ifBlank { "https://openrouter.ai/api/v1" })
+                }
                 SettingsCard(
                     title = "AI Site Analysis",
                     subtitle = if (uiState.aiConfigured)
-                        "OpenRouter keys configured, encrypted on this device"
+                        "OpenRouter ready — WebView HTML → full provider schema on add/re-analyze"
                     else
-                        "Add your OpenRouter API keys to enable AI-powered site analysis",
+                        "Add OpenRouter API keys so each analyzed provider gets a complete saved schema",
                     icon = Icons.Default.Psychology
                 ) {
                     Column {
@@ -190,15 +193,23 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                             label = "Model (e.g. openai/gpt-4o-mini)",
                             password = false
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        AiKeyField(
+                            value = aiBaseUrl,
+                            onValueChange = { aiBaseUrl = it },
+                            label = "API base URL (https://openrouter.ai/api/v1)",
+                            password = false
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = {
-                                    viewModel.saveAiKeys(aiPrimaryKey, aiFallbackKey, aiModel)
+                                    viewModel.saveAiKeys(aiPrimaryKey, aiFallbackKey, aiModel, aiBaseUrl)
                                     aiPrimaryKey = ""
                                     aiFallbackKey = ""
                                 },
-                                enabled = aiPrimaryKey.isNotBlank() || aiFallbackKey.isNotBlank(),
+                                enabled = aiPrimaryKey.isNotBlank() || aiFallbackKey.isNotBlank() ||
+                                    aiModel.isNotBlank() || aiBaseUrl.isNotBlank(),
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = CyberCyan,
@@ -213,7 +224,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save Keys", fontWeight = FontWeight.Bold)
+                                Text("Save", fontWeight = FontWeight.Bold)
                             }
                             if (uiState.aiConfigured) {
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -228,8 +239,16 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                         }
                         if (uiState.aiConfigured) {
                             Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = viewModel::testAiConnection,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan)
+                            ) {
+                                Text("Test schema connection")
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Active model: ${uiState.aiModelName}",
+                                text = "Model: ${uiState.aiModelName}\nBase: ${uiState.aiBaseUrl}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AccentGreen
                             )
