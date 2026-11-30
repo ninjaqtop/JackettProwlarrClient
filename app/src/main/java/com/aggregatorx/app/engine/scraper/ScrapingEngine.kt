@@ -71,14 +71,16 @@ class ScrapingEngine @Inject constructor(
         private const val DEFAULT_RETRY_COUNT = 1
         private const val DEFAULT_RETRY_DELAY = 300L
         private const val DEFAULT_RATE_LIMIT_MS = 50L
-        private const val MAX_CONCURRENT_PROVIDERS = 4
+        // Sequential mode: one provider at a time so each gets a full isolated budget
+        private const val MAX_CONCURRENT_PROVIDERS = 1
         private const val CACHE_TTL_MS = 10 * 60 * 1000L
         private const val TARGET_RESULTS_PER_PROVIDER = 50
-        private const val MAX_PAGES_PER_PROVIDER_SEARCH = 2
-        private const val PER_PROVIDER_TIMEOUT_MS = 25_000L
-        private const val FAST_CANDIDATE_TIMEOUT_MS = 7_000L
-        private const val RENDERED_FALLBACK_TIMEOUT_MS = 9_000L
-        private const val MAX_SEARCH_CANDIDATES = 6
+        private const val MAX_PAGES_PER_PROVIDER_SEARCH = 4
+        // Each provider gets a full independent timeout (no shared concurrent pressure)
+        private const val PER_PROVIDER_TIMEOUT_MS = 90_000L
+        private const val FAST_CANDIDATE_TIMEOUT_MS = 10_000L
+        private const val RENDERED_FALLBACK_TIMEOUT_MS = 15_000L
+        private const val MAX_SEARCH_CANDIDATES = 8
         private const val CANDIDATE_BATCH_SIZE = 3
         private const val TAG = "AggregatorSearch"
         
@@ -130,8 +132,13 @@ class ScrapingEngine @Inject constructor(
     }
 
     /**
-     * Search across all enabled providers concurrently.
-     * Guaranteed to process every provider; failures are caught and reported individually.
+     * Search every enabled provider as a fresh, isolated task (sequential).
+     *
+     * - One provider fully completes (success or failure) before the next starts
+     * - Each provider gets its own full timeout budget and saved schema/config
+     * - Targets ≥ 50 results per provider when the site has them
+     * - UI load-more / pagination still works via the [pages] map
+     * - Analysis / AI paths stay isolated per provider
      */
     fun searchAllProviders(
         query: String,
@@ -166,35 +173,37 @@ class ScrapingEngine @Inject constructor(
             compareByDescending<Provider> { it.successRate }
                 .thenBy { it.avgResponseTime }
         )
-        
-        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
-        val results = java.util.Collections.synchronizedList(mutableListOf<ProviderSearchResults>())
 
-        val jobs = enabledProviders.map { provider ->
-            launch(Dispatchers.IO) {
-                val result = try {
-                    semaphore.withPermit {
-                        withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
-                            safeSearchProvider(provider, query, pages[provider.id] ?: 0)
-                        } ?: ProviderSearchResults(
-                            provider = provider,
-                            results = emptyList(),
-                            searchTime = PER_PROVIDER_TIMEOUT_MS,
-                            success = false,
-                            errorMessage = "Timed out"
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    ProviderSearchResults(provider, emptyList(), 0L, false, "Cancelled")
-                } catch (e: Exception) {
-                    ProviderSearchResults(provider, emptyList(), 0L, false, "Error: ${e.message?.take(100)}")
-                }
-                results.add(result)
-                send(result)
+        val results = mutableListOf<ProviderSearchResults>()
+
+        // SEQUENTIAL: each provider is a completely fresh task with its own schema and timeout
+        for (provider in enabledProviders) {
+            lastRequestTime.remove(provider.id) // clean rate-limit state so next provider is isolated
+
+            val result = try {
+                withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
+                    safeSearchProvider(provider, query, pages[provider.id] ?: 0)
+                } ?: ProviderSearchResults(
+                    provider = provider,
+                    results = emptyList(),
+                    searchTime = PER_PROVIDER_TIMEOUT_MS,
+                    success = false,
+                    errorMessage = "Timed out after ${PER_PROVIDER_TIMEOUT_MS / 1000}s"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ProviderSearchResults(
+                    provider, emptyList(), 0L, false,
+                    "Error: ${e.message?.take(100)}"
+                )
             }
+
+            results.add(result)
+            send(result) // stream to UI as soon as this provider finishes
+            Log.i(TAG, "provider=${provider.name} done success=${result.success} results=${result.results.size} time=${result.searchTime}ms")
         }
 
-        jobs.joinAll()
         if (cache && results.any { it.success }) {
             synchronized(resultCache) { resultCache[cacheKey] = CacheEntry(results.toList()) }
         }
