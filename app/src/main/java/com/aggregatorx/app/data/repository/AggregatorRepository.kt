@@ -239,6 +239,9 @@ class AggregatorRepository @Inject constructor(
         // the deterministic form-based template builder.
         val searchUrlTemplate = aiSchemaAnalyzer.aiSearchUrlTemplate(analysis)
             ?: buildSearchUrlTemplate(provider.baseUrl, analysis)
+        // Seed config from deterministic analysis, then overlay the full AI schema
+        // (item/title/url/size/seeders/pagination/headers/cookies) so the provider
+        // is immediately functional for ScrapingEngine.
         val config = aiSchemaAnalyzer.applyToConfig(
             ScrapingConfig(
                 providerId = provider.id,
@@ -249,12 +252,27 @@ class AggregatorRepository @Inject constructor(
                 descriptionSelector = analysis.descriptionSelector,
                 thumbnailSelector = analysis.thumbnailSelector,
                 dateSelector = analysis.dateSelector,
-                ratingSelector = analysis.ratingSelector
+                ratingSelector = analysis.ratingSelector,
+                nextPageSelector = analysis.paginationSelector
             ),
             analysis
         )
         scrapingConfigDao.deleteConfigForProvider(provider.id)
         scrapingConfigDao.insertConfig(config)
+
+        // Keep Provider.searchPattern aligned with the AI/search template so
+        // fallback URL builders use the same schema.
+        if (config.searchUrlTemplate.contains("{query}")) {
+            runCatching {
+                providerDao.updateProvider(
+                    provider.copy(
+                        searchPattern = config.searchUrlTemplate,
+                        searchFormSelector = analysis.searchFormSelector ?: provider.searchFormSelector,
+                        resultItemSelector = config.resultSelector.ifBlank { provider.resultItemSelector }
+                    )
+                )
+            }
+        }
     }
     
     private fun buildSearchUrlTemplate(baseUrl: String, analysis: SiteAnalysis): String {
