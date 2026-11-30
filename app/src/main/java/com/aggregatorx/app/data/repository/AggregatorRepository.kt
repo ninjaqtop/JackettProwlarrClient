@@ -259,20 +259,8 @@ class AggregatorRepository @Inject constructor(
         )
         scrapingConfigDao.deleteConfigForProvider(provider.id)
         scrapingConfigDao.insertConfig(config)
-
-        // Keep Provider.searchPattern aligned with the AI/search template so
-        // fallback URL builders use the same schema.
-        if (config.searchUrlTemplate.contains("{query}")) {
-            runCatching {
-                providerDao.updateProvider(
-                    provider.copy(
-                        searchPattern = config.searchUrlTemplate,
-                        searchFormSelector = analysis.searchFormSelector ?: provider.searchFormSelector,
-                        resultItemSelector = config.resultSelector.ifBlank { provider.resultItemSelector }
-                    )
-                )
-            }
-        }
+        // Provider entity only stores identity/health; full schema lives in
+        // ScrapingConfig + SiteAnalysis (including AI selectors and templates).
     }
     
     private fun buildSearchUrlTemplate(baseUrl: String, analysis: SiteAnalysis): String {
