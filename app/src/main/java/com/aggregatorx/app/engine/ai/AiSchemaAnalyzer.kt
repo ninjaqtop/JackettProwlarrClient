@@ -195,18 +195,30 @@ class AiSchemaAnalyzer(
         enriched
     }
 
-    /** Ask OpenRouter to analyze the full HTML and return the strict schema. */
+    /** Ask OpenRouter to analyze the full HTML and return the strict AggregatorX schema. */
     suspend fun analyzeSiteHtml(url: String, html: String, providerName: String?): AiSchemaAnalysis? {
         if (!secureKeyStore.isConfigured()) return null
         val user = buildString {
-            appendLine("Analyze the following page for automated scraping.")
+            appendLine("TASK: Build a complete AggregatorX provider scraping schema from this fully rendered page HTML.")
+            appendLine("This schema will be saved into the Android app database and used by Jsoup scrapers.")
             appendLine("Page URL: $url")
             if (!providerName.isNullOrBlank()) appendLine("Provider name: $providerName")
             appendLine()
-            appendLine("Return exactly ONE JSON object matching this schema. Every key shown below MUST be present; use empty strings, empty objects/arrays or false when a value is unknown:")
+            appendLine("REQUIREMENTS:")
+            appendLine("1. Return ONLY one JSON object matching the schema below — no markdown, no prose, no code fences.")
+            appendLine("2. Every key in the schema MUST be present (empty string / [] / {} / false when unknown).")
+            appendLine("3. All CSS selectors MUST be valid for Jsoup and should match real elements in the HTML.")
+            appendLine("4. search.url_template MUST include {query}; include {page} when pagination uses a page number.")
+            appendLine("5. results.item_selector must select one repeating result card/row, not the whole page.")
+            appendLine("6. results.fields.title and results.fields.url must be relative selectors inside each item.")
+            appendLine("7. Prefer data-* attributes, stable class names, and semantic tags over nth-child.")
+            appendLine("8. If the site has no search, set search.available=false and leave search selectors empty.")
+            appendLine("9. confidence is 0.0–1.0 reflecting how sure you are the selectors will work.")
+            appendLine()
+            appendLine("SCHEMA (fill every key):")
             appendLine(SCHEMA_EXAMPLE)
             appendLine()
-            appendLine("FULL PAGE HTML:")
+            appendLine("FULLY RENDERED PAGE HTML (from Android WebView):")
             appendLine(truncateHtml(html))
         }
         val raw = runCatching {
@@ -252,13 +264,38 @@ class AiSchemaAnalyzer(
         return result
     }
 
-    /** Merge AI strategy headers/cookies/user-agent into the scraping config. */
+    /**
+     * Merge the full AI schema into ScrapingConfig so the provider is
+     * immediately usable for search: selectors, search template, headers,
+     * cookies, rate limits, and field extractors.
+     */
     fun applyToConfig(config: ScrapingConfig, analysis: SiteAnalysis): ScrapingConfig {
         val ai = parseSchema(analysis.aiSchemaJson) ?: return config
+        val fields = ai.results.fields
+        val searchTemplate = ai.search.urlTemplate.trim().takeIf { it.contains("{query}") }
+            ?: config.searchUrlTemplate
         return config.copy(
+            searchUrlTemplate = searchTemplate,
+            resultSelector = ai.results.itemSelector.ifBlank {
+                ai.results.containerSelector.ifBlank { config.resultSelector }
+            },
+            titleSelector = fields.title.ifBlank { config.titleSelector },
+            urlSelector = fields.url.ifBlank { config.urlSelector },
+            descriptionSelector = fields.description.ifBlank { config.descriptionSelector },
+            thumbnailSelector = fields.thumbnail.ifBlank { config.thumbnailSelector },
+            dateSelector = fields.date.ifBlank { config.dateSelector },
+            sizeSelector = fields.size.ifBlank { config.sizeSelector },
+            seedersSelector = fields.seeders.ifBlank { config.seedersSelector },
+            leechersSelector = fields.leechers.ifBlank { config.leechersSelector },
+            ratingSelector = fields.rating.ifBlank { config.ratingSelector },
+            categorySelector = fields.category.ifBlank { config.categorySelector },
+            nextPageSelector = ai.pagination.selector.ifBlank { config.nextPageSelector },
             headers = mergeJsonObjects(config.headers, ai.strategy.headers),
             cookies = mergeJsonObjects(config.cookies, ai.strategy.cookies),
-            userAgent = ai.strategy.userAgent.ifBlank { config.userAgent }
+            userAgent = ai.strategy.userAgent.ifBlank { config.userAgent },
+            rateLimitMs = if (ai.strategy.rateLimitPerMinute > 0)
+                (60_000L / ai.strategy.rateLimitPerMinute).coerceAtLeast(100L)
+            else config.rateLimitMs
         )
     }
 
@@ -433,35 +470,38 @@ class AiSchemaAnalyzer(
 
     companion object {
         private const val SYSTEM_PROMPT =
-            "You are AggregatorX's site-analysis engine running on Android. You receive the full HTML of a page " +
-            "and must return ONE compact, valid JSON object and nothing else: no markdown, no code fences, no comments. " +
-            "Selectors must be CSS selectors valid for Jsoup. Prefer stable structural selectors (ids, semantic classes, " +
-            "data attributes) over generated or positional ones. If the page has no search form, set search.available=false " +
-            "and leave the search selectors empty. strategy.type must be exactly one of: HTML_PARSING, DYNAMIC_CONTENT, " +
-            "API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type must be exactly one of: query, path, cursor, " +
-            "load_more, infinite, none."
+            "You are AggregatorX's provider-schema engine for an Android torrent/media search aggregator. " +
+            "Your only job is to convert fully rendered page HTML into a complete scraping schema that the app " +
+            "will persist and use with Jsoup. Reply with ONE valid JSON object and nothing else — no markdown, " +
+            "no code fences, no explanations, no tool descriptions, no generic assistant text. " +
+            "Selectors must be CSS selectors valid for Jsoup. Prefer stable structural selectors (ids, semantic " +
+            "classes, data attributes) over generated or positional ones. If the page has no search form, set " +
+            "search.available=false and leave the search selectors empty. strategy.type must be exactly one of: " +
+            "HTML_PARSING, DYNAMIC_CONTENT, API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type must " +
+            "be exactly one of: query, path, cursor, load_more, infinite, none. Never invent marketing copy " +
+            "about OpenRouter or models — only the schema JSON."
 
         private const val DEEP_SYSTEM_PROMPT =
-            "You are the deep site-analysis engine of AggregatorX. You receive the full rendered HTML of a page and the " +
-                "currently saved scraping schema. Verify and improve the schema: return ONE compact valid JSON object, " +
-                "no markdown, no code fences. Every CSS selector must be valid for Jsoup and must actually match " +
-                "elements in the provided HTML. Prefer stable structural selectors. strategy.type must be exactly one " +
-                "of: HTML_PARSING, DYNAMIC_CONTENT, API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. pagination.type " +
-                "must be exactly one of: query, path, cursor, load_more, infinite, none. Be maximally accurate: a " +
-"wrong selector breaks scraping, so when unsure leave a field empty rather than guessing."
+            "You are AggregatorX's deep provider-schema engine. You receive fully rendered HTML and the currently " +
+            "saved scraping schema. Improve the schema only where the HTML proves better selectors. Return ONE " +
+            "compact valid JSON object, no markdown, no code fences, no prose. Every CSS selector must be valid " +
+            "for Jsoup and should match elements in the HTML. Prefer stable structural selectors. strategy.type " +
+            "must be exactly one of: HTML_PARSING, DYNAMIC_CONTENT, API_BASED, HYBRID, HEADLESS_BROWSER, TAB_CRAWL. " +
+            "pagination.type must be exactly one of: query, path, cursor, load_more, infinite, none. When unsure, " +
+            "leave a field empty rather than guessing — a wrong selector breaks the provider in the app."
 
         private val SCHEMA_EXAMPLE = """
             {
               "site": { "title": "", "base_url": "", "description": "", "language": "" },
               "cookies": [ { "name": "", "value": "", "domain": "", "path": "/", "http_only": false, "secure": true, "expires": "" } ],
               "metadata": { "description": "", "keywords": "", "author": "", "generator": "", "og_title": "", "og_image": "", "favicon": "" },
-              "search": { "available": true, "form_selector": "", "input_selector": "", "method": "GET", "query_param": "q", "url_template": "https://example.com/search?q={query}&page={page}", "hidden_fields": {}, "extra_params": {} },
+              "search": { "available": true, "form_selector": "form[role=search]", "input_selector": "input[name=q]", "method": "GET", "query_param": "q", "url_template": "https://example.com/search?q={query}&page={page}", "hidden_fields": {}, "extra_params": {} },
               "results": {
-                "container_selector": "",
-                "item_selector": "",
-                "fields": { "title": "", "url": "", "description": "", "thumbnail": "", "date": "", "size": "", "seeders": "", "leechers": "", "rating": "", "category": "" }
+                "container_selector": ".results, #search-results, table.list",
+                "item_selector": ".result, .item, tr, article",
+                "fields": { "title": "a.title, h2 a, .name a", "url": "a[href]", "description": ".desc, .summary, p", "thumbnail": "img[src]", "date": ".date, time", "size": ".size", "seeders": ".seeders, .seeds", "leechers": ".leechers, .leech", "rating": ".rating", "category": ".category, .cat" }
               },
-              "pagination": { "type": "query", "selector": "", "url_template": "", "next_value": "", "has_more": true },
+              "pagination": { "type": "query", "selector": "a.next, .pagination a[rel=next]", "url_template": "https://example.com/search?q={query}&page={page}", "next_value": "2", "has_more": true },
               "strategy": { "type": "HTML_PARSING", "requires_javascript": false, "requires_auth": false, "rate_limit_per_minute": 10, "headers": {}, "user_agent": "", "cookies": {} },
               "confidence": 0.0,
               "notes": ""
