@@ -71,8 +71,8 @@ class ScrapingEngine @Inject constructor(
         private const val DEFAULT_RETRY_COUNT = 1
         private const val DEFAULT_RETRY_DELAY = 300L
         private const val DEFAULT_RATE_LIMIT_MS = 50L
-        // Sequential mode: one provider at a time so each gets a full isolated budget
-        private const val MAX_CONCURRENT_PROVIDERS = 1
+        // All enabled providers are scraped concurrently (equal priority, none skipped)
+        private const val MAX_CONCURRENT_PROVIDERS = 8
         private const val CACHE_TTL_MS = 10 * 60 * 1000L
         private const val TARGET_RESULTS_PER_PROVIDER = 50
         private const val MAX_PAGES_PER_PROVIDER_SEARCH = 4
@@ -132,10 +132,10 @@ class ScrapingEngine @Inject constructor(
     }
 
     /**
-     * Search every enabled provider as a fresh, isolated task (sequential).
+     * Search every enabled provider as a fresh, isolated task (concurrent).
      *
-     * - One provider fully completes (success or failure) before the next starts
-     * - Each provider gets its own full timeout budget and saved schema/config
+     * - ALL enabled providers are searched — none skipped, none prioritized
+     * - Each provider gets its own timeout budget and saved schema/config
      * - Targets ≥ 50 results per provider when the site has them
      * - UI load-more / pagination still works via the [pages] map
      * - Analysis / AI paths stay isolated per provider
@@ -163,45 +163,48 @@ class ScrapingEngine @Inject constructor(
             }
         }
 
-        var enabledProviders = providerDao.getEnabledProvidersSync()
+        val enabledProviders = providerDao.getEnabledProvidersSync()
         if (enabledProviders.isEmpty()) {
             close()
             return@channelFlow
         }
 
-        enabledProviders = enabledProviders.sortedWith(
-            compareByDescending<Provider> { it.successRate }
-                .thenBy { it.avgResponseTime }
-        )
-
+        // NO special priorities: every enabled provider is treated equally and
+        // searched concurrently. One provider failing or timing out never
+        // blocks or skips any of the others.
         val results = mutableListOf<ProviderSearchResults>()
+        val semaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
+        val lock = Any()
 
-        // SEQUENTIAL: each provider is a completely fresh task with its own schema and timeout
-        for (provider in enabledProviders) {
-            lastRequestTime.remove(provider.id) // clean rate-limit state so next provider is isolated
+        coroutineScope {
+            enabledProviders.forEach { provider ->
+                launch {
+                    val result = try {
+                        semaphore.withPermit {
+                            withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
+                                safeSearchProvider(provider, query, pages[provider.id] ?: 0)
+                            } ?: ProviderSearchResults(
+                                provider = provider,
+                                results = emptyList(),
+                                searchTime = PER_PROVIDER_TIMEOUT_MS,
+                                success = false,
+                                errorMessage = "Timed out after ${PER_PROVIDER_TIMEOUT_MS / 1000}s"
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ProviderSearchResults(
+                            provider, emptyList(), 0L, false,
+                            "Error: ${e.message?.take(100)}"
+                        )
+                    }
 
-            val result = try {
-                withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
-                    safeSearchProvider(provider, query, pages[provider.id] ?: 0)
-                } ?: ProviderSearchResults(
-                    provider = provider,
-                    results = emptyList(),
-                    searchTime = PER_PROVIDER_TIMEOUT_MS,
-                    success = false,
-                    errorMessage = "Timed out after ${PER_PROVIDER_TIMEOUT_MS / 1000}s"
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ProviderSearchResults(
-                    provider, emptyList(), 0L, false,
-                    "Error: ${e.message?.take(100)}"
-                )
+                    synchronized(lock) { results.add(result) }
+                    send(result) // stream to UI as soon as this provider finishes
+                    Log.i(TAG, "provider=${provider.name} done success=${result.success} results=${result.results.size} time=${result.searchTime}ms")
+                }
             }
-
-            results.add(result)
-            send(result) // stream to UI as soon as this provider finishes
-            Log.i(TAG, "provider=${provider.name} done success=${result.success} results=${result.results.size} time=${result.searchTime}ms")
         }
 
         if (cache && results.any { it.success }) {
@@ -344,6 +347,7 @@ class ScrapingEngine @Inject constructor(
             .take(MAX_SEARCH_CANDIDATES)
         val combined = linkedMapOf<String, SearchResult>()
         var hasRelevantResults = false
+        var bestCandidate = "" to 0
 
         for (batch in candidates.chunked(CANDIDATE_BATCH_SIZE)) {
             val outcomes = supervisorScope {
@@ -360,13 +364,32 @@ class ScrapingEngine @Inject constructor(
                 val extracted = extractFromFetchedOutcome(outcome, provider, query, config, analysis)
                 extracted.forEach { result -> combined.putIfAbsent(result.url, result) }
                 hasRelevantResults = hasRelevantResults || extracted.any { matchesQueryEnhanced(it, query) }
+                if (extracted.size > bestCandidate.second) {
+                    bestCandidate = outcome.finalUrl to extracted.size
+                }
                 Log.i(
                     TAG,
                     "provider=${provider.name} transport=${outcome.transport} status=${outcome.statusCode} " +
                         "bytes=${outcome.body.length} parsed=${extracted.size} url=${outcome.finalUrl.take(180)}"
                 )
             }
-            if (hasRelevantResults) break
+            // Keep working through the remaining candidate batches until the
+            // per-provider target is reached — one lucky page must not cap the
+            // provider below what the site itself would show.
+            if (combined.size >= TARGET_RESULTS_PER_PROVIDER) break
+        }
+
+        // Still short of the target? Follow the site's own pagination from the
+        // most productive search URL (page 2, 3, ... until the target is met).
+        if (combined.size < TARGET_RESULTS_PER_PROVIDER && bestCandidate.second > 0) {
+            for (pageUrl in generatePageCandidates(bestCandidate.first, 2, MAX_PAGES_PER_PROVIDER_SEARCH)) {
+                if (combined.size >= TARGET_RESULTS_PER_PROVIDER) break
+                try {
+                    val pageOutcome = fetchFastOutcome(pageUrl, config) ?: continue
+                    extractFromFetchedOutcome(pageOutcome, provider, query, config, analysis)
+                        .forEach { result -> combined.putIfAbsent(result.url, result) }
+                } catch (_: Exception) {}
+            }
         }
 
         if (!hasRelevantResults) {
@@ -625,7 +648,7 @@ class ScrapingEngine @Inject constructor(
         )
     }
 
-    private fun extractResultsWithThumbnails(document: Document, provider: Provider, query: String): List<SearchResult> {
+    private suspend fun extractResultsWithThumbnails(document: Document, provider: Provider, query: String): List<SearchResult> {
         val results = mutableListOf<SearchResult>()
         val contentLinks = smartNavigationEngine.extractContentLinks(document, provider.baseUrl)
 
@@ -878,7 +901,7 @@ class ScrapingEngine @Inject constructor(
         emptyList()
     }
 
-    private fun extractResultsGeneric(doc: Document, p: Provider, q: String): List<SearchResult> {
+    private suspend fun extractResultsGeneric(doc: Document, p: Provider, q: String): List<SearchResult> {
         val selectorResults = detectResultItemSelector(doc)?.let { selector ->
             doc.select(selector).mapNotNull { item ->
                 val title = extractBestTitle(item)
@@ -909,12 +932,10 @@ class ScrapingEngine @Inject constructor(
             )
         }
 
-        val parsedResults = runBlocking {
-            try {
-                universalFormatParser.parseContent(doc, doc.location().ifEmpty { p.baseUrl }).items
-            } catch (_: Exception) {
-                emptyList()
-            }
+        val parsedResults = try {
+            universalFormatParser.parseContent(doc, doc.location().ifEmpty { p.baseUrl }).items
+        } catch (_: Exception) {
+            emptyList()
         }.mapNotNull { item ->
             val title = item.title.trim()
             val u = normalizeUrl(item.url, p.baseUrl)
@@ -991,7 +1012,7 @@ class ScrapingEngine @Inject constructor(
         provider: Provider,
         query: String,
         pageOffset: Int,
-        extractor: (Document) -> List<SearchResult>
+        extractor: suspend (Document) -> List<SearchResult>
     ): List<SearchResult> {
         val combined = linkedMapOf<String, SearchResult>()
 
