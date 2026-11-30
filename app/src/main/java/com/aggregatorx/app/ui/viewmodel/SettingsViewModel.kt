@@ -32,7 +32,11 @@ class SettingsViewModel @Inject constructor(
 
     init {
         _uiState.update {
-            it.copy(aiConfigured = secureKeyStore.isConfigured(), aiModelName = secureKeyStore.getModelName())
+            it.copy(
+                aiConfigured = secureKeyStore.isConfigured(),
+                aiModelName = secureKeyStore.getModelName(),
+                aiBaseUrl = secureKeyStore.getBaseUrl()
+            )
         }
     }
     
@@ -141,15 +145,17 @@ class SettingsViewModel @Inject constructor(
     
     // ── AI (OpenRouter) configuration ──────────────────────────────
 
-    fun saveAiKeys(primary: String, fallback: String, model: String) {
+    fun saveAiKeys(primary: String, fallback: String, model: String, baseUrl: String = "") {
         if (primary.isNotBlank()) secureKeyStore.setPrimaryApiKey(primary)
         if (fallback.isNotBlank()) secureKeyStore.setFallbackApiKey(fallback)
         if (model.isNotBlank()) secureKeyStore.setModelName(model)
+        if (baseUrl.isNotBlank()) secureKeyStore.setBaseUrl(baseUrl)
         _uiState.update {
             it.copy(
                 aiConfigured = secureKeyStore.isConfigured(),
                 aiModelName = secureKeyStore.getModelName(),
-                message = "AI keys saved (encrypted on device)"
+                aiBaseUrl = secureKeyStore.getBaseUrl(),
+                message = "AI keys saved (encrypted on device) — used only for provider schema analysis"
             )
         }
     }
@@ -159,8 +165,34 @@ class SettingsViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 aiConfigured = false,
+                aiBaseUrl = secureKeyStore.getBaseUrl(),
                 message = "AI keys removed from this device"
             )
+        }
+    }
+
+    /**
+     * Verifies OpenRouter with an AggregatorX schema-only probe so the model
+     * never answers with generic assistant text about OpenRouter itself.
+     */
+    fun testAiConnection() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(message = "Testing OpenRouter schema endpoint…") }
+            val ok = runCatching {
+                val client = com.aggregatorx.app.engine.ai.OpenRouterClient(secureKeyStore)
+                val system = "You are AggregatorX schema probe. Reply with ONLY this JSON: {\"ok\":true,\"role\":\"provider_schema_engine\"}"
+                val user = "Confirm you will return AggregatorX provider scraping schemas as pure JSON."
+                val raw = client.completeJson(system, user, maxTokens = 64).getOrThrow()
+                raw.contains("\"ok\"") && (raw.contains("true") || raw.contains("provider_schema"))
+            }.getOrDefault(false)
+            _uiState.update {
+                it.copy(
+                    message = if (ok)
+                        "OpenRouter OK — model will return provider schemas for WebView HTML analysis"
+                    else
+                        "OpenRouter test failed — check API key, model, and base URL"
+                )
+            }
         }
     }
 
