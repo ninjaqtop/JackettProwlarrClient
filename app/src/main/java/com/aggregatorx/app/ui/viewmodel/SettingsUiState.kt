@@ -16,5 +16,6 @@ data class SettingsUiState(
     val showAnalysisDetails: Boolean = false,
     val downloadSettings: DownloadSettings = DownloadSettings(),
     val aiConfigured: Boolean = false,
-    val aiModelName: String = ""
+    val aiModelName: String = "",
+    val aiBaseUrl: String = "https://openrouter.ai/api/v1"
 )
